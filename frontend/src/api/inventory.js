@@ -31,6 +31,14 @@ export function adjustInventoryApi(id, data) {
   })
 }
 
+export function updateInventoryApi(id, data) {
+  return request({
+    url: `/inventory/${id}`,
+    method: 'put',
+    data
+  })
+}
+
 export function getInventoryRecordsApi(params) {
   return request({
     url: '/inventory/records',

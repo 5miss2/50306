@@ -19,10 +19,13 @@ def get_inventory():
     is_expired = request.args.get('is_expired')
     is_near_expired = request.args.get('is_near_expired')
     
-    query = Inventory.query.filter_by(is_active=True)
+    today = datetime.now().date()
+    query = Inventory.query.filter_by(is_active=True).options(
+        db.joinedload(Inventory.drug)
+    )
     
     if keyword:
-        query = query.join(Drug).filter(
+        query = query.filter(
             db.or_(
                 Drug.generic_name.contains(keyword),
                 Drug.drug_code.contains(keyword),
@@ -37,13 +40,13 @@ def get_inventory():
         query = query.filter(Inventory.quantity <= Inventory.min_stock)
     
     if is_expired == 'true':
-        query = query.filter(Inventory.expiry_date < datetime.now().date())
+        query = query.filter(Inventory.expiry_date < today)
     
     if is_near_expired == 'true':
-        near_expiry_date = datetime.now().date() + timedelta(days=90)
+        near_expiry_date = today + timedelta(days=90)
         query = query.filter(
             Inventory.expiry_date <= near_expiry_date,
-            Inventory.expiry_date >= datetime.now().date()
+            Inventory.expiry_date >= today
         )
     
     query = query.order_by(Inventory.created_at.desc())
@@ -247,6 +250,33 @@ def adjust_inventory(inventory_id):
         'after_quantity': float(after_quantity)
     }), 200
 
+@inventory_bp.route('/<int:inventory_id>', methods=['PUT'])
+@jwt_required()
+@permission_required('inventory_manage')
+def update_inventory(inventory_id):
+    inv = Inventory.query.get(inventory_id)
+    
+    if not inv:
+        return jsonify({'error': '库存记录不存在'}), 404
+    
+    data = request.get_json()
+    if not data:
+        return jsonify({'error': '更新数据不能为空'}), 400
+    
+    updatable_fields = [
+        'location', 'min_stock', 'max_stock', 'unit_cost', 'status'
+    ]
+    
+    for field in updatable_fields:
+        if field in data:
+            setattr(inv, field, data.get(field))
+    
+    db.session.commit()
+    
+    return jsonify({
+        'message': '更新成功'
+    }), 200
+
 @inventory_bp.route('/records', methods=['GET'])
 @jwt_required()
 def get_inventory_records():
@@ -257,10 +287,12 @@ def get_inventory_records():
     start_date = request.args.get('start_date')
     end_date = request.args.get('end_date')
     
-    query = InventoryRecord.query
+    query = InventoryRecord.query.options(
+        db.joinedload(InventoryRecord.inventory).joinedload(Inventory.drug)
+    )
     
     if keyword:
-        query = query.join(Drug).filter(
+        query = query.filter(
             db.or_(
                 Drug.generic_name.contains(keyword),
                 InventoryRecord.batch_number.contains(keyword),
@@ -272,10 +304,12 @@ def get_inventory_records():
         query = query.filter_by(record_type=record_type)
     
     if start_date:
-        query = query.filter(InventoryRecord.created_at >= datetime.strptime(start_date, '%Y-%m-%d'))
+        start_dt = datetime.strptime(start_date, '%Y-%m-%d')
+        query = query.filter(InventoryRecord.created_at >= start_dt)
     
     if end_date:
-        query = query.filter(InventoryRecord.created_at <= datetime.strptime(end_date, '%Y-%m-%d'))
+        end_dt = datetime.strptime(end_date, '%Y-%m-%d') + timedelta(days=1)
+        query = query.filter(InventoryRecord.created_at < end_dt)
     
     query = query.order_by(InventoryRecord.created_at.desc())
     pagination = query.paginate(page=page, per_page=per_page, error_out=False)
